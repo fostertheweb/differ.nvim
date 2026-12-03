@@ -328,35 +328,38 @@ local function paint_input(buf, side, regions)
     end
 end
 
--- draw labels in place of the marker text while keeping the actual lines editable
----@param s differ.MergeSession
+-- render the marker and its caption together while leaving the editable line intact
+---@param buf integer
+---@param lnum integer
+---@param caption string
+---@param hl string
+local function label_marker(buf, lnum, caption, hl)
+    local row = lnum - 1
+    local marker = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+    paint_lines(buf, lnum, lnum, hl)
+    vim.api.nvim_buf_set_extmark(buf, merge_ns, row, 0, {
+        end_col = #marker,
+        conceal = "",
+        virt_text = { { ("%s (%s)"):format(vim.trim(marker), caption), hl } },
+        virt_text_pos = "inline",
+        priority = 110,
+    })
+end
+
+---@param buf integer
 ---@param r differ.merge.Region
 ---@param active boolean
-local function label_conflict(s, r, active)
-    local fmt = require("differ.ui.help").fmt
-    local function label(side, lnum, text, key)
-        local row = lnum - 1
-        local marker = vim.api.nvim_buf_get_lines(s.result_buf, row, row + 1, false)[1]
-        local hl = SECTION_HL[side]
-        vim.api.nvim_buf_set_extmark(s.result_buf, merge_ns, row, 0, {
-            end_col = #marker,
-            conceal = "",
-            virt_text = {
-                {
-                    key and ("%s  [%s]"):format(text, key) or text,
-                    active and hl.active or hl.normal,
-                },
-            },
-            virt_text_pos = "inline",
-            priority = 110,
-        })
-    end
-    label("ours", r.result_start, "Ours", fmt(s.keymaps.choose_ours))
+local function paint_inline_conflict(buf, r, active)
+    local current = active and "differMergeInlineCurrentActive" or "differMergeInlineCurrent"
+    local incoming = active and "differMergeInlineIncomingActive" or "differMergeInlineIncoming"
+    local base = active and "differMergeBaseActive" or "differMergeBase"
+    label_marker(buf, r.result_start, "Current changes", "differMergeInlineCurrentMarker")
+    paint_lines(buf, r.result_start + 1, (r.mark_base or r.mark_sep) - 1, current)
     if r.mark_base then
-        label("base", r.mark_base, "Base", fmt(s.keymaps.choose_base))
+        paint_lines(buf, r.mark_base, r.mark_sep - 1, base)
     end
-    label("theirs", r.mark_sep, "Theirs", fmt(s.keymaps.choose_theirs))
-    label("theirs", r.result_end, "End conflict")
+    paint_lines(buf, r.mark_sep + 1, r.result_end - 1, incoming)
+    label_marker(buf, r.result_end, "Incoming changes", "differMergeInlineIncomingMarker")
 end
 
 -- paint each conflict region in the result, including the marker lines in each side's colour.
@@ -372,17 +375,18 @@ local function paint_result(active)
         local r = c.region
         if r then
             local on = c.index == active
-            local function fill(side, first, last)
-                local pair = SECTION_HL[side]
-                paint_lines(s.result_buf, first, last, on and pair.active or pair.normal)
-            end
-            fill("ours", r.result_start, (r.mark_base or r.mark_sep) - 1)
-            if r.mark_base then
-                fill("base", r.mark_base, r.mark_sep - 1)
-            end
-            fill("theirs", r.mark_sep, r.result_end)
             if s.layout == "inline" then
-                label_conflict(s, r, on)
+                paint_inline_conflict(s.result_buf, r, on)
+            else
+                local function fill(side, first, last)
+                    local pair = SECTION_HL[side]
+                    paint_lines(s.result_buf, first, last, on and pair.active or pair.normal)
+                end
+                fill("ours", r.result_start, (r.mark_base or r.mark_sep) - 1)
+                if r.mark_base then
+                    fill("base", r.mark_base, r.mark_sep - 1)
+                end
+                fill("theirs", r.mark_sep, r.result_end)
             end
         end
     end
@@ -1616,6 +1620,7 @@ local function open_panel(s, paths)
             root = s.root,
             header_label = vim.fn.fnamemodify(s.root, ":~"),
             sections = merge_files.sections(paths),
+            focus_on_select = true,
             listing = cfg.panel.listing,
             position = cfg.panel.position,
             width = cfg.panel.width,

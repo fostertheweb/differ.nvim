@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- The `inline` merge layout shows a conflict file panel and virtual Ours and Theirs labels with take-side keys in the editable result.
+- The `inline` merge layout shows a conflict file panel and Current changes and Incoming changes captions on the Git markers in the editable result.
 
 ### Changed
 

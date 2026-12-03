@@ -205,6 +205,12 @@ local function merge_groups(p)
         differMergeTheirsActive = { bg = blend(p.blue, base, active) },
         differMergeBaseActive = { bg = blend(p.grey, base, active) },
         differMergeMarker = { fg = p.grey },
+        differMergeInlineCurrent = { bg = blend(p.blue, base, w) },
+        differMergeInlineCurrentActive = { bg = blend(p.blue, base, strong) },
+        differMergeInlineCurrentMarker = { bg = blend(p.blue, base, 0.34), bold = true },
+        differMergeInlineIncoming = { bg = blend(p.green, base, w) },
+        differMergeInlineIncomingActive = { bg = blend(p.green, base, strong) },
+        differMergeInlineIncomingMarker = { bg = blend(p.green, base, active), bold = true },
         -- the ▌ input-slab gutter sign, fg per side
         differMergeSignOurs = { fg = p.green },
         differMergeSignBase = { fg = p.grey },

@@ -304,7 +304,7 @@ The lifecycle verbs act on the active session's PR:
 
 Set `merge = { layout = "inline" }` in `require("differ").setup()` and run `:Differ mergetool`. The PR-style file panel lists the repository's unresolved files. Use `<CR>` on a file row or `]f` / `[f` to browse. `:Differ panel` toggles the panel.
 
-The editable result displays virtual Ours and Theirs labels with their configured take-side keys. Use `]x` / `[x` to jump between conflicts and `<leader>co` / `<leader>ct` to take a side. `:w` saves the file. Changing files or continuing the operation stages a saved, resolved file and removes it from the panel.
+The editable result shows blue Current changes and green Incoming changes blocks. Virtual text adds captions to the opening and closing Git markers, and the separator stays visible. Use `]x` / `[x` to jump between conflicts and `<leader>co` / `<leader>ct` to take a side. `:w` saves the file. Changing files or continuing the operation stages a saved, resolved file and removes it from the panel.
 
 ### Session and sidecar commands
 

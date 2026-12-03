@@ -4863,7 +4863,7 @@ describe(":Differ mergetool inline layout", function()
             assert.are.equal(panel, next.panel)
             assert.are.equal(s.session_tab, next.session_tab)
             assert.are.equal(s.result_win, next.result_win)
-            assert.are.equal(panel.winid, vim.api.nvim_get_current_win())
+            assert.are.equal(next.result_win, vim.api.nvim_get_current_win())
             assert.are.same({ "g.txt" }, paths())
             assert.are.same({ "a", "OURS", "c" }, vim.fn.readfile(root .. "/f.txt"))
 
@@ -4876,7 +4876,7 @@ describe(":Differ mergetool inline layout", function()
         end
     )
 
-    it("lays configured take-side keys over markers without changing the editable file", function()
+    it("renders conflict captions and a plain separator without editing the file", function()
         local root = conflict_repo()
         vim.cmd.edit(root .. "/f.txt")
         require("differ").setup({
@@ -4887,7 +4887,7 @@ describe(":Differ mergetool inline layout", function()
         vim.cmd("Differ mergetool")
         local s = assert(merge.current())
         assert.are.same(before, vim.api.nvim_buf_get_lines(s.result_buf, 0, -1, false))
-        local labels = {}
+        local labels, backgrounds = {}, {}
         local marks =
             vim.api.nvim_buf_get_extmarks(s.result_buf, merge_ns, 0, -1, { details = true })
         for _, mark in ipairs(marks) do
@@ -4897,9 +4897,17 @@ describe(":Differ mergetool inline layout", function()
                 assert.are.equal("inline", details.virt_text_pos)
                 assert.are.equal("", details.conceal)
             end
+            if details.hl_group then
+                backgrounds[mark[2] + 1] = details.hl_group
+            end
         end
-        assert.are.equal("Ours  [gO]", labels[s.regions[1].result_start])
-        assert.are.equal("Theirs  [gT]", labels[s.regions[1].mark_sep])
+        local r = s.regions[1]
+        assert.are.equal(before[r.result_start] .. " (Current changes)", labels[r.result_start])
+        assert.are.equal(before[r.result_end] .. " (Incoming changes)", labels[r.result_end])
+        assert.is_nil(labels[r.mark_sep])
+        assert.is_nil(backgrounds[r.mark_sep])
+        assert.are.equal("differMergeInlineCurrentActive", backgrounds[r.result_start + 1])
+        assert.are.equal("differMergeInlineIncomingActive", backgrounds[r.mark_sep + 1])
         assert.is_true(fire(s.result_buf, "differ: take theirs"))
         assert.are.same(
             { "a", "THEIRS", "c" },
