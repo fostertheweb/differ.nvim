@@ -17,6 +17,63 @@ function M.build_or_warn(root, relpath)
     return model
 end
 
+---@param path string
+---@return differ.FileEntry
+function M.entry(path)
+    return { path = path, status = "U", additions = 0, deletions = 0 }
+end
+
+---@param paths string[]
+---@return differ.panel.Section[]
+function M.sections(paths)
+    return { { title = "Conflicts", entries = vim.tbl_map(M.entry, paths) } }
+end
+
+---@param s differ.MergeSession
+---@param conflicted string[]
+function M.refresh(s, conflicted)
+    s.left = #conflicted
+    local panel = s.panel
+    if panel then
+        local paths = vim.tbl_map(function(entry)
+            return entry.path
+        end, panel.sections[1].entries)
+        if not vim.deep_equal(paths, conflicted) then
+            panel:set_sections(M.sections(conflicted))
+        end
+    end
+end
+
+-- pick an arbitrary file from the conflict panel with the same settle rules as ]f
+---@param path string
+---@return boolean
+function M.select(path)
+    local merge = require("differ.merge")
+    local s = merge._live_session()
+    if not s then
+        return false
+    end
+    if s.path == path then
+        return true
+    end
+    local conflicted = require("differ.git").conflicted(s.root)
+    M.refresh(s, conflicted)
+    if not vim.tbl_contains(conflicted, path) then
+        notify(path .. " is no longer conflicted", vim.log.levels.WARN)
+        return false
+    end
+    local model = M.build_or_warn(s.root, path)
+    if not model or not merge.settle() or merge.current() ~= s then
+        return false
+    end
+    local files = s.files
+    if not vim.tbl_contains(files, path) then
+        files = conflicted
+    end
+    merge._lay_out(s.root, path, model, s.layout, files)
+    return true
+end
+
 -- mark this file resolved in the same tick as the index write, so the git-dir watcher
 -- doesn't read it as resolved outside the session. with no operation the resolution stays
 -- unstaged: the reset puts the index entry back to HEAD's, leaving the worktree file as the
@@ -28,7 +85,7 @@ function M.mark_resolved(s)
     if not s.operation then
         git.unstage(s.root, s.path)
     end
-    s.left = #git.conflicted(s.root)
+    M.refresh(s, git.conflicted(s.root))
 end
 
 -- the next/prev file in the session's list that is still conflicted and builds, wrapping
@@ -133,7 +190,7 @@ function M.on_git_change(this)
         return
     end
     local conflicted = require("differ.git").conflicted(this.root)
-    this.left = #conflicted
+    M.refresh(this, conflicted)
     local msg, level = stale_reason(this, conflicted)
     if not msg then
         return vim.cmd("redrawstatus!")

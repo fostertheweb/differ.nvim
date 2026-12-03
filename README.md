@@ -137,7 +137,7 @@ require("differ").setup({
   },
 
   merge = {                      -- no override in-session
-    layout = "default",          -- "default" (ours | theirs) | "diff4" (adds base)
+    layout = "default",          -- "default" | "diff4" | "inline"
   },
 
   comments = {                   -- in pr review threads
@@ -299,6 +299,12 @@ The lifecycle verbs act on the active session's PR:
 | `:Differ pr close` / `reopen` | Close or reopen the PR |
 | `:Differ pr browser` | Open the PR on github.com |
 | `:Differ pr url` | Yank the PR's URL to the system clipboard |
+
+### Inline merge layout
+
+Set `merge = { layout = "inline" }` in `require("differ").setup()` and run `:Differ mergetool`. The PR-style file panel lists the repository's unresolved files. Use `<CR>` on a file row or `]f` / `[f` to browse. `:Differ panel` toggles the panel.
+
+The editable result displays virtual Ours and Theirs labels with their configured take-side keys. Use `]x` / `[x` to jump between conflicts and `<leader>co` / `<leader>ct` to take a side. `:w` saves the file. Changing files or continuing the operation stages a saved, resolved file and removes it from the panel.
 
 ### Session and sidecar commands
 
