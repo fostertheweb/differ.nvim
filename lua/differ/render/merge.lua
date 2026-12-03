@@ -92,16 +92,34 @@ local function strip_cr(lines)
 end
 
 ---@param model differ.MergeModel
----@param opts { layout?: "default"|"diff4" }|nil
+---@param opts { layout?: differ.MergeLayout }|nil
 ---@return differ.merge.RenderResult
 function M.render(model, opts)
     opts = opts or {}
     local show_base = opts.layout == "diff4"
 
-    local ours = to_lines(model.ours_text)
-    local theirs = to_lines(model.theirs_text)
     local result = to_lines(model.result_text)
 
+    -- each conflict's result span: a complete one's marker block, markers included
+    local result_regions = {}
+    for _, r in ipairs(model.conflicts) do
+        result_regions[#result_regions + 1] =
+            { index = r.index, first = r.result_start, last = r.result_end }
+    end
+    ---@type differ.merge.RenderColumn
+    local result_column = {
+        side = "result",
+        lines = result,
+        regions = result_regions,
+        folds = fold_ranges(#result, result_regions),
+    }
+
+    if opts.layout == "inline" then
+        return { columns = { result_column }, result_index = 1 }
+    end
+
+    local ours = to_lines(model.ours_text)
+    local theirs = to_lines(model.theirs_text)
     local ours_regions = locate_regions(ours, model.conflicts, "ours")
     local columns = {
         {
@@ -129,18 +147,7 @@ function M.render(model, opts)
         folds = fold_ranges(#theirs, theirs_regions),
     }
 
-    -- each conflict's result span: a complete one's marker block, markers included
-    local result_regions = {}
-    for _, r in ipairs(model.conflicts) do
-        result_regions[#result_regions + 1] =
-            { index = r.index, first = r.result_start, last = r.result_end }
-    end
-    columns[#columns + 1] = {
-        side = "result",
-        lines = result,
-        regions = result_regions,
-        folds = fold_ranges(#result, result_regions),
-    }
+    columns[#columns + 1] = result_column
 
     return { columns = columns, result_index = #columns }
 end

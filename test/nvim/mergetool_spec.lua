@@ -4826,3 +4826,118 @@ describe(":Differ mergetool under an auto-save", function()
         assert.is_true(conflicted(root, "f.txt"))
     end)
 end)
+
+describe(":Differ mergetool inline layout", function()
+    after_each(function()
+        merge.close()
+        require("differ").setup({})
+    end)
+
+    it(
+        "lists only unresolved files and switches them in the same panel and result window",
+        function()
+            local root = conflict_repo_two()
+            write(root .. "/untracked.txt", "not a conflict\n")
+            vim.cmd.edit(root .. "/untracked.txt")
+            require("differ").setup({ merge = { layout = "inline" }, panel = { position = "left" } })
+            vim.cmd("Differ mergetool")
+            local s = assert(merge.current())
+            local panel = assert(s.panel)
+            local function paths()
+                return vim.tbl_map(function(entry)
+                    return entry.path
+                end, panel.sections[1].entries)
+            end
+            assert.are.same({ "f.txt", "g.txt" }, paths())
+            assert.are.equal(2, #vim.api.nvim_tabpage_list_wins(s.session_tab))
+            assert.are.equal("left", panel.position)
+
+            assert.is_true(fire(s.result_buf, "differ: take ours"))
+            vim.cmd("write")
+            assert.are.same({ "f.txt", "g.txt" }, paths())
+            assert.is_true(panel:focus_file("g.txt"))
+            vim.api.nvim_set_current_win(panel.winid)
+            assert.is_true(panel:select())
+            local next = assert(merge.current())
+            assert.are.equal("g.txt", next.path)
+            assert.are.equal(panel, next.panel)
+            assert.are.equal(s.session_tab, next.session_tab)
+            assert.are.equal(s.result_win, next.result_win)
+            assert.are.equal(next.result_win, vim.api.nvim_get_current_win())
+            assert.are.same({ "g.txt" }, paths())
+            assert.are.same({ "a", "OURS", "c" }, vim.fn.readfile(root .. "/f.txt"))
+
+            vim.cmd("Differ panel")
+            assert.is_false(panel:is_open())
+            vim.cmd("Differ panel")
+            assert.is_true(panel:is_open())
+            vim.cmd("Differ close")
+            assert.is_false(panel:is_alive())
+        end
+    )
+
+    it("renders conflict captions and a plain separator without editing the file", function()
+        local root = conflict_repo()
+        vim.cmd.edit(root .. "/f.txt")
+        require("differ").setup({
+            merge = { layout = "inline" },
+            keymaps = { merge = { choose_ours = "gO", choose_theirs = "gT" } },
+        })
+        local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        vim.cmd("Differ mergetool")
+        local s = assert(merge.current())
+        assert.are.same(before, vim.api.nvim_buf_get_lines(s.result_buf, 0, -1, false))
+        local labels, backgrounds = {}, {}
+        local marks =
+            vim.api.nvim_buf_get_extmarks(s.result_buf, merge_ns, 0, -1, { details = true })
+        for _, mark in ipairs(marks) do
+            local details = mark[4]
+            if details.virt_text then
+                labels[mark[2] + 1] = details.virt_text[1][1]
+                assert.are.equal("inline", details.virt_text_pos)
+                assert.are.equal("", details.conceal)
+            end
+            if details.hl_group then
+                backgrounds[mark[2] + 1] = details.hl_group
+            end
+        end
+        local r = s.regions[1]
+        assert.are.equal(before[r.result_start] .. " (Current changes)", labels[r.result_start])
+        assert.are.equal(before[r.result_end] .. " (Incoming changes)", labels[r.result_end])
+        assert.is_nil(labels[r.mark_sep])
+        assert.is_nil(backgrounds[r.mark_sep])
+        assert.are.equal("differMergeInlineCurrentActive", backgrounds[r.result_start + 1])
+        assert.are.equal("differMergeInlineIncomingActive", backgrounds[r.mark_sep + 1])
+        assert.is_true(fire(s.result_buf, "differ: take theirs"))
+        assert.are.same(
+            { "a", "THEIRS", "c" },
+            vim.api.nvim_buf_get_lines(s.result_buf, 0, -1, false)
+        )
+        vim.cmd("write")
+    end)
+
+    it(
+        "closes the panel and retains unsaved edits to a file only shown in the merge tab",
+        function()
+            local root = conflict_repo_two()
+            write(root .. "/untracked.txt", "not a conflict\n")
+            vim.cmd.edit(root .. "/untracked.txt")
+            require("differ").setup({ merge = { layout = "inline" } })
+            vim.cmd("Differ mergetool")
+            local s = assert(merge.current())
+            local panel = assert(s.panel)
+            vim.api.nvim_buf_set_lines(s.result_buf, 0, 1, false, { "edited context" })
+
+            vim.cmd("Differ close")
+            assert.is_false(panel:is_alive())
+            assert.is_false(vim.api.nvim_tabpage_is_valid(s.session_tab))
+            assert.is_true(vim.bo[s.result_buf].modified)
+            assert.are.same(
+                { "edited context" },
+                vim.api.nvim_buf_get_lines(s.result_buf, 0, 1, false)
+            )
+            assert.are.same({}, vim.api.nvim_buf_get_extmarks(s.result_buf, merge_ns, 0, -1, {}))
+            vim.api.nvim_buf_delete(s.result_buf, { force = true })
+        end
+    )
+end)

@@ -18,14 +18,18 @@ end
 -- close a session's tabpage, never leaving zero tabs (mirrors diffview). a no-op when
 -- it's already gone: closing the last session window can collapse the tab first
 ---@param tab integer|nil
-function M.close_session(tab)
+---@param hide? boolean allow modified buffers to stay open in the background
+function M.close_session(tab, hide)
     if not (tab and vim.api.nvim_tabpage_is_valid(tab)) then
         return
     end
     if #vim.api.nvim_list_tabpages() == 1 then
         vim.cmd("tabnew")
     end
-    pcall(vim.cmd, "tabclose " .. vim.api.nvim_tabpage_get_number(tab))
+    pcall(vim.cmd.tabclose, {
+        args = { tostring(vim.api.nvim_tabpage_get_number(tab)) },
+        mods = { hide = hide or false },
+    })
 end
 
 return M

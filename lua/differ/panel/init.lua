@@ -107,6 +107,7 @@ local LINE_HL = {
 ---@field listing "tree"|"name"
 ---@field collapsed table<string, table<string, boolean>>  -- section key -> dir path -> folded
 ---@field on_select fun(entry: differ.FileEntry): boolean|nil -- false = stale, already reported
+---@field focus_on_select boolean|nil -- keep focus in the editor after opening a file
 ---@field on_close fun()|nil
 ---@field on_external_change fun()|nil
 ---@field on_empty fun()|nil
@@ -146,6 +147,7 @@ Panel.__index = Panel
 ---@class differ.panel.Opts
 ---@field sections differ.panel.Section[]
 ---@field on_select fun(entry: differ.FileEntry): boolean|nil -- false = stale, already reported
+---@field focus_on_select? boolean -- keep focus in the editor after opening a file
 ---@field on_close? fun()  -- runs on :close (e.g. tear down the driven view)
 ---@field on_external_change? fun() -- re-source list + diff after an outside git change
 -- fired when a refresh leaves the change set empty; the session decides what that means
@@ -214,6 +216,7 @@ function Panel.new(opts)
         bufnr = bufnr,
         sections = opts.sections,
         on_select = opts.on_select,
+        focus_on_select = opts.focus_on_select,
         on_close = opts.on_close,
         on_external_change = opts.on_external_change,
         on_empty = opts.on_empty,
@@ -675,7 +678,7 @@ end
 
 -- open `entry`'s diff in the main window. by default focus returns to the panel so
 -- file browsing keeps flowing; `keep_focus` leaves it in the diff window (used when
--- stepping files from inside the diff via `]f`/`[f`)
+-- stepping files from inside the diff via `]f`/`[f`), and a panel can opt in by default.
 -- `on_select` returning false means the entry was stale (nothing left to diff) and it
 -- has already refreshed the list and said so; sources that can't fail return nothing,
 -- which counts as landed. the identity is recorded only on success, so a failed open
@@ -692,6 +695,9 @@ function Panel:_open(entry, keep_focus)
         self.selected_key = entry_key(entry)
         self.left_at = nil
         self.walk_order = self:_file_keys()
+    end
+    if keep_focus == nil then
+        keep_focus = opened and self.focus_on_select
     end
     if not keep_focus and self.winid and vim.api.nvim_win_is_valid(self.winid) then
         vim.api.nvim_set_current_win(self.winid)

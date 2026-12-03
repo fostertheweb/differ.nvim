@@ -223,10 +223,9 @@ function M.close()
     require("differ.git").close()
 end
 
--- :Differ mergetool [path]: 3-way conflict resolution. no arg targets the current
--- file (else the sole conflicted file, else a picker). the pane layout follows the
--- configured merge.layout (`default` or `diff4`); there's no ad-hoc layout argument,
--- so the sole arg is always a path
+-- :Differ mergetool [path]: open a conflicted file using the configured merge.layout.
+-- without a path, inline opens the first file if the current file isn't conflicted;
+-- the other layouts use a picker when there are multiple conflicts
 ---@param arg string|nil
 function M.mergetool(arg)
     require("differ.merge").open({ path = (arg ~= "" and arg) or nil })

@@ -1,5 +1,5 @@
 -- the merge-tool session: lay the 3-way render into windows — ours / theirs on
--- top (plus base under the diff4 layout), the result spine full-width below — drive
+-- top (plus base under diff4), the result below, or an inline result with a file panel — drive
 -- conflict navigation (]x/[x), and resolve per conflict (take ours/theirs/both/base/none),
 -- splicing the chosen slab into the result and stripping the markers. the result column is
 -- the real worktree file: a write only saves it. ]f/[f, continue, skip and gC save the result
@@ -92,7 +92,8 @@ local INPUT_HL = {
 ---@field deleted "ours"|"theirs"|"both"|nil -- the side with no version (MergeModel.deleted)
 ---@field whole differ.merge.WholeKind|nil -- taken whole: the result is a scratch notice, not the file
 ---@field gone boolean|nil -- a text file missing from the worktree (MergeModel.gone)
----@field layout "default"|"diff4"  -- the chosen layout, reused when stepping to another file
+---@field layout differ.MergeLayout
+---@field panel differ.Panel|nil
 ---@field files string[]                -- the conflicted files at session start, in git's order (]f/[f)
 ---@field file_index integer            -- this file's position in files
 ---@field left integer                  -- conflicted files left, this one included (for the winbar)
@@ -327,8 +328,41 @@ local function paint_input(buf, side, regions)
     end
 end
 
--- paint each conflict region in the result, coloured per side with the marker lines drawn
--- in their section's colour (the markers stay visible: this is the file the user edits).
+-- render the marker and its caption together while leaving the editable line intact
+---@param buf integer
+---@param lnum integer
+---@param caption string
+---@param hl string
+local function label_marker(buf, lnum, caption, hl)
+    local row = lnum - 1
+    local marker = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+    paint_lines(buf, lnum, lnum, hl)
+    vim.api.nvim_buf_set_extmark(buf, merge_ns, row, 0, {
+        end_col = #marker,
+        conceal = "",
+        virt_text = { { ("%s (%s)"):format(vim.trim(marker), caption), hl } },
+        virt_text_pos = "inline",
+        priority = 110,
+    })
+end
+
+---@param buf integer
+---@param r differ.merge.Region
+---@param active boolean
+local function paint_inline_conflict(buf, r, active)
+    local current = active and "differMergeInlineCurrentActive" or "differMergeInlineCurrent"
+    local incoming = active and "differMergeInlineIncomingActive" or "differMergeInlineIncoming"
+    local base = active and "differMergeBaseActive" or "differMergeBase"
+    label_marker(buf, r.result_start, "Current changes", "differMergeInlineCurrentMarker")
+    paint_lines(buf, r.result_start + 1, (r.mark_base or r.mark_sep) - 1, current)
+    if r.mark_base then
+        paint_lines(buf, r.mark_base, r.mark_sep - 1, base)
+    end
+    paint_lines(buf, r.mark_sep + 1, r.result_end - 1, incoming)
+    label_marker(buf, r.result_end, "Incoming changes", "differMergeInlineIncomingMarker")
+end
+
+-- paint each conflict region in the result, including the marker lines in each side's colour.
 -- ours runs <<<<<<< .. the base/sep marker, base runs ||||||| .. the sep, theirs runs
 -- ======= .. >>>>>>> (so the closing marker reads as theirs). the block under the cursor
 -- paints at full strength, and an orphan marker line gets its own tint. driven by the live
@@ -341,15 +375,19 @@ local function paint_result(active)
         local r = c.region
         if r then
             local on = c.index == active
-            local function fill(side, first, last)
-                local pair = SECTION_HL[side]
-                paint_lines(s.result_buf, first, last, on and pair.active or pair.normal)
+            if s.layout == "inline" then
+                paint_inline_conflict(s.result_buf, r, on)
+            else
+                local function fill(side, first, last)
+                    local pair = SECTION_HL[side]
+                    paint_lines(s.result_buf, first, last, on and pair.active or pair.normal)
+                end
+                fill("ours", r.result_start, (r.mark_base or r.mark_sep) - 1)
+                if r.mark_base then
+                    fill("base", r.mark_base, r.mark_sep - 1)
+                end
+                fill("theirs", r.mark_sep, r.result_end)
             end
-            fill("ours", r.result_start, (r.mark_base or r.mark_sep) - 1)
-            if r.mark_base then
-                fill("base", r.mark_base, r.mark_sep - 1)
-            end
-            fill("theirs", r.mark_sep, r.result_end)
         end
     end
     for _, lnum in ipairs(s.orphans) do
@@ -1036,7 +1074,8 @@ end
 ---@param s differ.MergeSession
 ---@return string
 local function result_winbar(s)
-    local file = ("RESULT · file %d/%d"):format(s.file_index, #s.files)
+    local title = s.layout == "inline" and s.path:gsub("%%", "%%%%") or "RESULT"
+    local file = ("%s · file %d/%d"):format(title, s.file_index, #s.files)
     local left = ""
     if s.left > 0 and #s.files > 1 then
         left = (" · %s left"):format(plural(s.left, "file"))
@@ -1174,6 +1213,11 @@ local function release_result(s)
         and vim.api.nvim_win_get_buf(s.result_win) == s.result_buf
     then
         undress(s.result_win)
+        if s.layout == "inline" then
+            vim.api.nvim_win_call(s.result_win, function()
+                vim.cmd("setlocal conceallevel< concealcursor<")
+            end)
+        end
     end
     if vim.api.nvim_buf_is_valid(s.result_buf) then
         vim.b[s.result_buf].disable_autoformat = s.saved_autoformat -- give autoformat back
@@ -1205,14 +1249,9 @@ local function reload_result(s)
     end
 end
 
--- end the session: drop the tab + buffers and return to the invoking tab
-function M.close()
-    if not session then
-        return
-    end
-    local s = session
-    session = nil
-    restore_timeout() -- net in case the tab teardown didn't fire BufLeave on the result buf
+---@param s differ.MergeSession
+local function release_file(s)
+    restore_timeout()
     release_result(s)
     reload_result(s)
     if s.aug then
@@ -1221,12 +1260,30 @@ function M.close()
     if s.watcher then
         s.watcher:stop()
     end
+end
+
+---@param s differ.MergeSession
+local function wipe_scratch(s)
     for _, buf in ipairs(s.bufs) do
         if vim.api.nvim_buf_is_valid(buf) then
             pcall(vim.api.nvim_buf_delete, buf, { force = true })
         end
     end
-    tab_util.close_session(s.session_tab)
+end
+
+-- end the session: drop the tab + buffers and return to the invoking tab
+function M.close()
+    if not session then
+        return
+    end
+    local s = session
+    session = nil
+    release_file(s)
+    if s.panel then
+        s.panel:close()
+    end
+    wipe_scratch(s)
+    tab_util.close_session(s.session_tab, s.layout == "inline")
     if vim.api.nvim_tabpage_is_valid(s.return_tab) then
         vim.api.nvim_set_current_tabpage(s.return_tab)
     end
@@ -1290,6 +1347,9 @@ local function show_help()
         { ":Differ close", "close the merge tool" },
         { fmt(km.help), "this help" },
     })
+    if session.panel then
+        rows[#rows + 1] = { ":Differ panel", "toggle the conflict file panel" }
+    end
     -- dismiss on the configured help key too, not just the hardcoded q/<Esc>
     local dismiss = { "q", "<Esc>" }
     vim.list_extend(dismiss, type(km.help) == "table" and km.help or { km.help })
@@ -1549,29 +1609,111 @@ local function gone_notice(model)
     return lead .. "take a side, both for conflict markers, none to delete"
 end
 
+-- mount the same file panel used for PR review, with merge-specific actions
+---@param s differ.MergeSession
+---@param paths string[]
+local function open_panel(s, paths)
+    local cfg = require("differ").get_config()
+    local km = cfg.keymaps.panel or require("differ.config").defaults.keymaps
+    local panel = require("differ.panel")
+        .new({
+            root = s.root,
+            header_label = vim.fn.fnamemodify(s.root, ":~"),
+            sections = merge_files.sections(paths),
+            focus_on_select = true,
+            listing = cfg.panel.listing,
+            position = cfg.panel.position,
+            width = cfg.panel.width,
+            height = cfg.panel.height,
+            progress = cfg.panel.progress,
+            keymaps = vim.tbl_extend("force", km, {
+                next_hunk = false,
+                prev_hunk = false,
+                goto_file = false,
+            }),
+            extra_keymaps = {
+                {
+                    spec = s.keymaps.next_conflict,
+                    fn = function()
+                        goto_conflict("next")
+                    end,
+                    desc = "next conflict",
+                },
+                {
+                    spec = s.keymaps.prev_conflict,
+                    fn = function()
+                        goto_conflict("prev")
+                    end,
+                    desc = "previous conflict",
+                },
+            },
+            on_select = function(entry)
+                if merge_files.select(entry.path) then
+                    return true
+                end
+                if session and session.panel then
+                    session.panel:mark_selected(merge_files.entry(session.path))
+                end
+                return false
+            end,
+            on_close = M.close,
+        })
+        :open()
+    panel.return_tab = s.return_tab
+    panel.session_tab = s.session_tab
+    s.panel = panel
+end
+
 -- lay out the render in a fresh session tab and wire navigation
 ---@param root string
 ---@param relpath string
 ---@param model differ.MergeModel
----@param layout "default"|"diff4"
+---@param layout differ.MergeLayout
 ---@param files string[]
 local function lay_out(root, relpath, model, layout, files)
     local git = require("differ.git")
-    if session then -- re-open over a live session
+    local inline = layout == "inline"
+    local previous = session
+    local reuse = inline
+        and previous
+        and previous.panel
+        and previous.root == root
+        and vim.api.nvim_win_is_valid(previous.result_win)
+    if reuse then
+        session = nil
+        release_file(assert(previous))
+    elseif previous then
         M.close()
     end
-    -- the four slabs are told apart by colour alone, so the groups have to exist even
-    -- when the user never called setup()
+    if inline and not reuse then
+        local commands = require("differ.command")
+        if
+            require("differ.panel").current()
+            or require("differ.pr").current_session()
+            or require("differ.history").current()
+        then
+            commands.close()
+        end
+    end
     require("differ.ui.highlights").ensure()
     local result = require("differ.render.merge").render(model, { layout = layout })
 
-    local return_tab, session_tab = tab_util.open_session()
+    local return_tab, session_tab
+    if reuse and previous then
+        return_tab, session_tab = previous.return_tab, previous.session_tab
+        vim.api.nvim_set_current_win(previous.result_win)
+    else
+        return_tab, session_tab = tab_util.open_session()
+    end
 
-    -- result spans the bottom; inputs share the top row left-to-right
     local top = vim.api.nvim_get_current_win()
-    vim.cmd("botright split")
-    local result_win = vim.api.nvim_get_current_win()
-    vim.api.nvim_set_current_win(top)
+    local result_win = top
+    if not inline then
+        -- result spans the bottom; inputs share the top row left-to-right
+        vim.cmd("botright split")
+        result_win = vim.api.nvim_get_current_win()
+        vim.api.nvim_set_current_win(top)
+    end
 
     local abs = root .. "/" .. relpath
     local bufs, result_buf = {}, nil -- bufs: the scratch buffers (deleted on close)
@@ -1593,7 +1735,14 @@ local function lay_out(root, relpath, model, layout, files)
             -- the result is the REAL worktree file: editable, native syntax/undo/LSP, and
             -- :w writes it for real; settling stages it once it's marker-free
             vim.api.nvim_win_call(result_win, function()
-                vim.cmd.edit(vim.fn.fnameescape(abs))
+                if reuse then
+                    vim.cmd.buffer({
+                        args = { tostring(vim.fn.bufadd(abs)) },
+                        mods = { hide = true },
+                    })
+                else
+                    vim.cmd.edit(vim.fn.fnameescape(abs))
+                end
             end)
             result_buf = vim.api.nvim_win_get_buf(result_win)
             result_col = col
@@ -1618,6 +1767,9 @@ local function lay_out(root, relpath, model, layout, files)
     -- the render layer always yields a result column; assert so the buf type narrows
     -- (and a broken render fails loudly here rather than nil-derefing later)
     assert(result_buf, "merge: render produced no result column")
+    if reuse and previous then
+        wipe_scratch(previous)
+    end
 
     local win_side = { [result_win] = "result" }
     for _, win in ipairs(input_wins) do
@@ -1634,6 +1786,11 @@ local function lay_out(root, relpath, model, layout, files)
         end
     end
     dress(result_win)
+    if inline then
+        set_local(result_win, "scrollbind", false)
+        set_local(result_win, "conceallevel", 2)
+        set_local(result_win, "concealcursor", "nvic")
+    end
     if model.gone then
         show_notice(result_win, result_buf, gone_notice(model))
     elseif model.deleted == "both" then
@@ -1676,6 +1833,7 @@ local function lay_out(root, relpath, model, layout, files)
         whole = model.whole and model.whole.kind,
         gone = model.gone,
         layout = layout,
+        panel = reuse and previous and previous.panel or nil,
         files = files,
         file_index = assert(file_index, "merge: " .. relpath .. " is not in the file list"),
         left = #git.conflicted(root),
@@ -1870,9 +2028,20 @@ local function lay_out(root, relpath, model, layout, files)
         end,
     })
 
+    if inline then
+        local paths = git.conflicted(root)
+        if not session.panel then
+            open_panel(session, paths)
+        else
+            merge_files.refresh(session, paths)
+        end
+        assert(session.panel):mark_selected(merge_files.entry(relpath))
+    end
+
     -- land in the result on the first conflict, else the first orphan marker;
     -- on_cursor_moved centres the inputs on it
     vim.api.nvim_set_current_win(result_win)
+    bump_timeout()
     local land = session.conflicts[1] and session.conflicts[1].stop or session.strays[1]
     if land then
         vim.api.nvim_win_set_cursor(result_win, { land, 0 })
@@ -1937,9 +2106,9 @@ function M.after_operation(root)
 end
 
 -- resolve root + the target relpath, then build + open. with no path the current file is
--- used when it's conflicted, else the sole conflicted file, else a picker over them. an
--- explicit opts.layout wins over the configured merge.layout
----@param opts { path?: string, layout?: "default"|"diff4" }|nil
+-- used when it's conflicted. inline otherwise lands on the first file it can open;
+-- the pane layouts use a picker when there's more than one choice.
+---@param opts { path?: string, layout?: differ.MergeLayout }|nil
 function M.open(opts)
     opts = opts or {}
     local git = require("differ.git")
@@ -1989,6 +2158,15 @@ function M.open(opts)
     end
     if rel and vim.tbl_contains(conflicted, rel) then
         return go(rel)
+    end
+    if layout == "inline" then
+        for _, path in ipairs(conflicted) do
+            local model = merge_files.build_or_warn(root, path)
+            if model then
+                return lay_out(root, path, model, layout, conflicted)
+            end
+        end
+        return
     end
     if #conflicted == 1 then
         return go(conflicted[1])

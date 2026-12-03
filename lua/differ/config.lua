@@ -13,8 +13,10 @@
 ---@field height integer  -- used for top/bottom
 ---@field width integer   -- used for left/right
 
+---@alias differ.MergeLayout "default"|"diff4"|"inline"
+
 ---@class differ.Config.Merge
----@field layout "default"|"diff4"
+---@field layout differ.MergeLayout
 
 -- a resolved per-surface keymap table: action -> lhs (a string, a multi-lhs list,
 -- or false to disable). the shape `resolve_keymaps` produces per surface
@@ -54,7 +56,7 @@ local LOCKED = { stage = true, unstage = true, toggle_local = true, commit_previ
 local POSITION = { "bottom", "top", "left", "right" }
 local LISTING = { "tree", "name" }
 local LAYOUT = { "stacked", "split" }
-local PANES = { "default", "diff4" }
+local PANES = { "default", "diff4", "inline" }
 local GRAIN = { "word", "char" }
 local COMMENTS = { "expanded", "peek", "markers" }
 
@@ -105,8 +107,7 @@ M.defaults = {
     },
 
     -- the merge tool's pane layout: `default` is ours | theirs over the result,
-    -- `diff4` adds the base column (base/ours/theirs over the result). base-pane
-    -- visibility is a stable preference, so there's no per-invocation argument
+    -- `diff4` adds the base column; `inline` shows the result with a conflict file panel.
     merge = {
         layout = "default",
     },
